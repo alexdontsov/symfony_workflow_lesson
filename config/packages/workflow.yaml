@@ -1,2 +1,97 @@
 framework:
-    workflows: null
+    workflows:
+        # -------------------------------------------------------------------------
+        # Workflow заказа (Order)
+        #
+        # Управляет жизненным циклом заказа: от создания до доставки,
+        # отмены или возврата средств.
+        #
+        # Связанная сущность: App\Entity\Order
+        # Поле статуса:        Order::$status (enum App\Enum\OrderStatus)
+        # Сервис workflow:     state_machine.order
+        # -------------------------------------------------------------------------
+        order:
+            # state_machine — в каждый момент времени активен ровно один статус.
+            # (в отличие от type: workflow, где может быть несколько «меток» одновременно)
+            type: state_machine
+
+            # Журнал переходов: Symfony записывает историю смены статусов.
+            # Полезно для отладки и аудита изменений заказа.
+            audit_trail:
+                enabled: true
+
+            # Где хранится текущий статус заказа.
+            # type: method  — читать/писать через getter/setter сущности
+            # property: status — поле Order::$status (enum OrderStatus)
+            marking_store:
+                type: method
+                property: status
+
+            # Список классов, к которым применяется этот workflow
+            supports:
+                - App\Entity\Order
+
+            # Статус нового заказа сразу после создания (до любых переходов)
+            initial_marking: new
+
+            # ---------------------------------------------------------------------
+            # Места (places) — все возможные статусы заказа.
+            # Значения должны совпадать с case-ами enum OrderStatus.
+            # ---------------------------------------------------------------------
+            places:
+                - new                 # Заказ создан, ещё не отправлен на оплату
+                - pending_payment     # Ожидает оплаты покупателем
+                - paid                # Оплата получена
+                - processing          # Заказ собирается / готовится к отправке
+                - shipped             # Передан в доставку
+                - delivered           # Доставлен покупателю (финальный успешный статус)
+                - cancelled           # Отменён (финальный статус)
+                - refunded            # Возврат средств выполнен (финальный статус)
+
+            # ---------------------------------------------------------------------
+            # Переходы (transitions) — разрешённые смены статуса.
+            #
+            # Применение в коде:
+            #   $stateMachine->apply($order, 'pay');
+            #   $stateMachine->can($order, 'pay');  // проверка без изменения
+            #
+            # Или через OrderWorkflowService:
+            #   $this->orderWorkflow->apply($order, 'pay');
+            # ---------------------------------------------------------------------
+            transitions:
+                # Покупатель оформил заказ → переходим к ожиданию оплаты
+                submit:
+                    from: new
+                    to: pending_payment
+
+                # Оплата прошла успешно (webhook платёжной системы, ручное подтверждение)
+                pay:
+                    from: pending_payment
+                    to: paid
+
+                # Заказ принят в работу на складе / в производстве
+                process:
+                    from: paid
+                    to: processing
+
+                # Заказ передан транспортной компании
+                ship:
+                    from: processing
+                    to: shipped
+
+                # Покупатель получил заказ
+                deliver:
+                    from: shipped
+                    to: delivered
+
+                # Отмена заказа — возможна только до отправки.
+                # После shipped/delivered отмена недоступна, только refund.
+                cancel:
+                    from: [new, pending_payment, paid, processing]
+                    to: cancelled
+
+                # Возврат средств — для уже оплаченных заказов,
+                # включая доставленные (например, возврат товара).
+                refund:
+                    from: [paid, processing, shipped, delivered]
+                    to: refunded

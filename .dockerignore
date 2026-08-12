@@ -1,0 +1,10 @@
+.dockerignore
+.git
+.gitignore
+.idea
+.vscode
+var/
+vendor/
+node_modules/
+.env.local
+.env.*.local
